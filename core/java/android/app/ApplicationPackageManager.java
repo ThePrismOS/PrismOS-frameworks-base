@@ -2547,6 +2547,11 @@ public class ApplicationPackageManager extends PackageManager {
 
     @Override
     public String getInstallerPackageName(String packageName) {
+        if (SystemProperties.isPrismQuestSpoofEnabled()
+                && packageName != null
+                && packageName.equals(mContext.getPackageName())) {
+            return "com.oculus.ocms";
+        }
         try {
             return mPM.getInstallerPackageName(packageName);
         } catch (RemoteException e) {
@@ -2557,6 +2562,12 @@ public class ApplicationPackageManager extends PackageManager {
     @Override
     @NonNull
     public InstallSourceInfo getInstallSourceInfo(String packageName) throws NameNotFoundException {
+        if (SystemProperties.isPrismQuestSpoofEnabled()
+                && packageName != null
+                && packageName.equals(mContext.getPackageName())) {
+            return new InstallSourceInfo("com.oculus.ocms", null, "com.oculus.ocms",
+                    "com.oculus.ocms", PackageInstaller.PACKAGE_SOURCE_STORE);
+        }
         final InstallSourceInfo installSourceInfo;
         try {
             installSourceInfo = mPM.getInstallSourceInfo(packageName);

@@ -74,6 +74,104 @@ public class SystemProperties {
     private static final HashMap<String, MutableInt> sRoReads =
             TRACK_KEY_ACCESS ? new HashMap<>() : null;
 
+    // PrismQuestCompat: per-process Oculus Quest property spoofing (zero overhead when false)
+    private static volatile boolean sPrismQuestSpoofEnabled = false;
+    private static volatile String sPrismQuestBrand = "oculus";
+    private static volatile String sPrismQuestManufacturer = "Oculus";
+    private static volatile String sPrismQuestModel = "Quest";
+    private static volatile String sPrismQuestDevice = "monterey";
+    private static volatile String sPrismQuestProduct = "monterey";
+    private static volatile String sPrismQuestBoard = "msm8998";
+    private static volatile String sPrismQuestHardware = "monterey";
+    private static volatile String sPrismQuestBootloader = "unknown";
+    private static volatile String sPrismQuestFingerprint =
+            "oculus/monterey/monterey:10/QQ3A.200805.001/256550.6170.0:user/release-keys";
+
+    /** @hide */
+    public static void setPrismQuestSpoofProfile(boolean enabled, String brand,
+            String manufacturer, String model, String device, String product,
+            String board, String hardware, String bootloader, String fingerprint) {
+        if (enabled) {
+            sPrismQuestBrand = brand;
+            sPrismQuestManufacturer = manufacturer;
+            sPrismQuestModel = model;
+            sPrismQuestDevice = device;
+            sPrismQuestProduct = product;
+            sPrismQuestBoard = board;
+            sPrismQuestHardware = hardware;
+            sPrismQuestBootloader = bootloader;
+            sPrismQuestFingerprint = fingerprint;
+        }
+        sPrismQuestSpoofEnabled = enabled;
+    }
+
+    /** @hide */
+    public static boolean isPrismQuestSpoofEnabled() {
+        return sPrismQuestSpoofEnabled;
+    }
+
+    private static String getPrismQuestSpoofedProp(String key) {
+        if (!sPrismQuestSpoofEnabled || key == null) {
+            return null;
+        }
+        switch (key) {
+            case "ro.product.brand":
+            case "ro.product.system.brand":
+            case "ro.product.vendor.brand":
+            case "ro.product.odm.brand":
+            case "ro.product.system_ext.brand":
+                return sPrismQuestBrand;
+            case "ro.product.manufacturer":
+            case "ro.product.system.manufacturer":
+            case "ro.product.vendor.manufacturer":
+            case "ro.product.odm.manufacturer":
+            case "ro.product.system_ext.manufacturer":
+                return sPrismQuestManufacturer;
+            case "ro.product.model":
+            case "ro.product.system.model":
+            case "ro.product.vendor.model":
+            case "ro.product.odm.model":
+            case "ro.product.system_ext.model":
+                return sPrismQuestModel;
+            case "ro.product.device":
+            case "ro.product.system.device":
+            case "ro.product.vendor.device":
+            case "ro.product.odm.device":
+            case "ro.product.system_ext.device":
+                return sPrismQuestDevice;
+            case "ro.product.name":
+            case "ro.product.system.name":
+            case "ro.product.vendor.name":
+            case "ro.product.odm.name":
+            case "ro.product.system_ext.name":
+            case "ro.build.product":
+                return sPrismQuestProduct;
+            case "ro.build.fingerprint":
+            case "ro.system.build.fingerprint":
+            case "ro.vendor.build.fingerprint":
+            case "ro.odm.build.fingerprint":
+            case "ro.system_ext.build.fingerprint":
+                return sPrismQuestFingerprint;
+            case "ro.hardware":
+            case "ro.boot.hardware":
+                return sPrismQuestHardware;
+            case "ro.board.platform":
+            case "ro.product.board":
+                return sPrismQuestBoard;
+            case "ro.bootloader":
+            case "ro.boot.bootloader":
+                return sPrismQuestBootloader;
+            case "ro.build.type":
+                return "user";
+            case "ro.build.tags":
+                return "release-keys";
+            case "ro.debuggable":
+                return "0";
+            default:
+                return null;
+        }
+    }
+
     private static void onKeyAccess(String key) {
         if (!TRACK_KEY_ACCESS) return;
 
@@ -146,6 +244,10 @@ public class SystemProperties {
     @SystemApi
     public static String get(@NonNull String key) {
         if (TRACK_KEY_ACCESS) onKeyAccess(key);
+        if (sPrismQuestSpoofEnabled) {
+            String spoofed = getPrismQuestSpoofedProp(key);
+            if (spoofed != null) return spoofed;
+        }
         return native_get(key);
     }
 
@@ -162,6 +264,10 @@ public class SystemProperties {
     @SystemApi
     public static String get(@NonNull String key, @Nullable String def) {
         if (TRACK_KEY_ACCESS) onKeyAccess(key);
+        if (sPrismQuestSpoofEnabled) {
+            String spoofed = getPrismQuestSpoofedProp(key);
+            if (spoofed != null) return spoofed;
+        }
         return native_get(key, def);
     }
 

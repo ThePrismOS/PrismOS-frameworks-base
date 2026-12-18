@@ -26,6 +26,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ActivityInfo;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.FeatureInfo;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.hardware.input.InputManager;
 import android.net.Uri;
@@ -41,6 +45,7 @@ import android.os.Process;
 import android.os.RemoteException;
 import android.os.ServiceManager;
 import android.os.SystemClock;
+import android.os.SystemProperties;
 import android.os.TestLooperManager;
 import android.os.UserHandle;
 import android.util.AndroidRuntimeException;
@@ -60,6 +65,7 @@ import com.android.internal.content.ReferrerIntent;
 import java.io.File;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeoutException;
@@ -1242,6 +1248,7 @@ public class Instrumentation {
         Application app = getFactory(context.getPackageName())
                 .instantiateApplication(cl, className);
         app.attach(context);
+        applyPrismQuestSpoofIfNeeded(context);
         return app;
     }
     
@@ -1259,7 +1266,153 @@ public class Instrumentation {
             ClassNotFoundException {
         Application app = (Application)clazz.newInstance();
         app.attach(context);
+        applyPrismQuestSpoofIfNeeded(context);
         return app;
+    }
+
+    private static volatile boolean sPrismQuestSpoofChecked = false;
+
+    private static void applyPrismQuestSpoofIfNeeded(Context context) {
+        if (sPrismQuestSpoofChecked || context == null) {
+            return;
+        }
+        sPrismQuestSpoofChecked = true;
+        try {
+            final String pkg = context.getPackageName();
+            if (pkg == null || pkg.isEmpty()
+                    || "android".equals(pkg)
+                    || pkg.startsWith("com.android.")
+                    || pkg.startsWith("com.google.")
+                    || pkg.startsWith("org.lineageos.")
+                    || pkg.startsWith("org.khronos.openxr.")
+                    || pkg.startsWith("org.freedesktop.monado.")
+                    || "com.oculus.systemdriver".equals(pkg)
+                    || "com.oculus.horizon".equals(pkg)) {
+                return;
+            }
+            if (SystemProperties.getBoolean("persist.prism.quest.spoof.disable", false)) {
+                return;
+            }
+
+            boolean shouldSpoof = isExplicitlyPrismQuestSpoofed(pkg);
+            if (!shouldSpoof) {
+                shouldSpoof = isQuestVrPackage(context, pkg);
+            }
+            if (!shouldSpoof) {
+                return;
+            }
+
+            final String profile = SystemProperties.get("persist.prism.quest.profile", "quest1");
+            String brand = "oculus";
+            String manufacturer = "Oculus";
+            String model = "Quest";
+            String device = "monterey";
+            String product = "monterey";
+            String board = "msm8998";
+            String hardware = "monterey";
+            String bootloader = "unknown";
+            String fingerprint =
+                    "oculus/monterey/monterey:10/QQ3A.200805.001/256550.6170.0:user/release-keys";
+
+            if ("quest2".equalsIgnoreCase(profile)) {
+                model = "Quest 2";
+                device = "hollywood";
+                product = "hollywood";
+                board = "kona";
+                hardware = "hollywood";
+                fingerprint =
+                        "oculus/hollywood/hollywood:12/SQ3A.220605.009.A1/50546950050800510:user/release-keys";
+            } else if ("quest3".equalsIgnoreCase(profile)) {
+                manufacturer = "Meta";
+                model = "Quest 3";
+                device = "eureka";
+                product = "eureka";
+                board = "kalama";
+                hardware = "eureka";
+                fingerprint =
+                        "oculus/eureka/eureka:12/SQ3A.220605.009.A1/50546950050800510:user/release-keys";
+            }
+
+            SystemProperties.setPrismQuestSpoofProfile(true, brand, manufacturer, model,
+                    device, product, board, hardware, bootloader, fingerprint);
+
+            setPrismBuildField("BRAND", brand);
+            setPrismBuildField("MANUFACTURER", manufacturer);
+            setPrismBuildField("MODEL", model);
+            setPrismBuildField("DEVICE", device);
+            setPrismBuildField("PRODUCT", product);
+            setPrismBuildField("BOARD", board);
+            setPrismBuildField("HARDWARE", hardware);
+            setPrismBuildField("BOOTLOADER", bootloader);
+            setPrismBuildField("FINGERPRINT", fingerprint);
+            setPrismBuildField("TYPE", "user");
+            setPrismBuildField("TAGS", "release-keys");
+
+            Log.i("PrismQuestSpoof", "Framework spoof active for " + pkg
+                    + " -> " + manufacturer + " " + model + " (" + device + ", profile=" + profile + ")");
+        } catch (Throwable t) {
+            Log.w("PrismQuestSpoof", "Failed to apply framework Quest spoof", t);
+        }
+    }
+
+    private static boolean isExplicitlyPrismQuestSpoofed(String pkg) {
+        if ("com.beatgames.beatsaber".equals(pkg)
+                || "com.beatgames.beatpaber".equals(pkg)
+                || "com.playgilla.gilla".equals(pkg)
+                || "com.StressLevelZero.BONELAB".equals(pkg)
+                || "com.Zhes.RickAndMortyVRLite".equals(pkg)) {
+            return true;
+        }
+        String extra = SystemProperties.get("persist.prism.quest.spoof_pkgs", "");
+        if (extra != null && !extra.isEmpty()) {
+            String[] items = extra.split(",");
+            for (String item : items) {
+                if (pkg.equals(item.trim())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean isQuestVrPackage(Context context, String pkg) {
+        try {
+            PackageManager pm = context.getPackageManager();
+            if (pm == null) return false;
+            ApplicationInfo ai = pm.getApplicationInfo(pkg, PackageManager.GET_META_DATA);
+            if (ai != null && ai.metaData != null) {
+                Bundle md = ai.metaData;
+                if (md.containsKey("com.oculus.supportedDevices")
+                        || md.containsKey("com.samsung.android.vr.application.mode")
+                        || md.containsKey("com.oculus.ossplash")
+                        || md.containsKey("com.oculus.vr.focusaware")
+                        || md.containsKey("com.oculus.intent.category.VR")) {
+                    return true;
+                }
+            }
+            PackageInfo pi = pm.getPackageInfo(pkg, PackageManager.GET_CONFIGURATIONS);
+            if (pi != null && pi.reqFeatures != null) {
+                for (FeatureInfo fi : pi.reqFeatures) {
+                    if (fi != null && fi.name != null
+                            && ("android.hardware.vr.headtracking".equals(fi.name)
+                                    || "oculus.software.handtracking".equals(fi.name))) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static void setPrismBuildField(String fieldName, String value) {
+        try {
+            Field field = Build.class.getDeclaredField(fieldName);
+            field.setAccessible(true);
+            field.set(null, value);
+        } catch (Throwable t) {
+            Log.w("PrismQuestSpoof", "Could not spoof Build." + fieldName, t);
+        }
     }
 
     /**
