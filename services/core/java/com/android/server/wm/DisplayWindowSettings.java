@@ -130,9 +130,11 @@ class DisplayWindowSettings {
             return WindowConfiguration.WINDOWING_MODE_FULLSCREEN;
         }
         // No record is present so use default windowing mode policy.
-        if (windowingMode == WindowConfiguration.WINDOWING_MODE_UNDEFINED) {
-            windowingMode = mService.mAtmService.mSupportsFreeformWindowManagement
-                    && (mService.mIsPc || dc.forceDesktopMode())
+        final boolean prismDesktop = PrismWindowPolicy.spatialWindowingActive()
+                && android.os.SystemProperties.getBoolean("debug.prismos.desktop_mode", true);
+        if (windowingMode == WindowConfiguration.WINDOWING_MODE_UNDEFINED || prismDesktop) {
+            windowingMode = (mService.mAtmService.mSupportsFreeformWindowManagement
+                    && (mService.mIsPc || dc.forceDesktopMode())) || prismDesktop
                     ? WindowConfiguration.WINDOWING_MODE_FREEFORM
                     : WindowConfiguration.WINDOWING_MODE_FULLSCREEN;
         }

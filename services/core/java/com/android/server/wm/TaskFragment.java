@@ -1090,6 +1090,12 @@ class TaskFragment extends WindowContainer<WindowContainer> {
 
             final int otherWindowingMode = other.getWindowingMode();
             if (otherWindowingMode == WINDOWING_MODE_FULLSCREEN) {
+                if (PrismWindowPolicy.spatialWindowingActive()
+                        && android.os.SystemProperties.getBoolean("debug.prismos.multi_resume", true)) {
+                    // PrismOS 3D arc: windows sit side-by-side in 3D space rather than occluding
+                    // each other in 2D, so keep sibling arc tasks visible & RESUMED (multi-resume).
+                    continue;
+                }
                 if (isTranslucent(other, starting)) {
                     // Can be visible behind a translucent fullscreen TaskFragment.
                     gotTranslucentFullscreen = true;

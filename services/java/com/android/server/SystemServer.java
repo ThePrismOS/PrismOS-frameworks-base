@@ -2685,6 +2685,14 @@ public final class SystemServer implements Dumpable {
         mSystemServiceManager.startBootPhase(t, SystemService.PHASE_SYSTEM_SERVICES_READY);
         t.traceEnd();
 
+        t.traceBegin("StartPrismTrackingService");
+        try {
+            mSystemServiceManager.startService(com.android.server.prism.PrismTrackingService.class);
+        } catch (Throwable e) {
+            reportWtf("starting PrismTrackingService", e);
+        }
+        t.traceEnd();
+
         t.traceBegin("MakeWindowManagerServiceReady");
         try {
             wm.systemReady();

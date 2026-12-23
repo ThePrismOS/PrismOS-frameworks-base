@@ -1248,7 +1248,8 @@ public class WindowManagerService extends IWindowManager.Stub
         mDisableTransitionAnimation = context.getResources().getBoolean(
                 com.android.internal.R.bool.config_disableTransitionAnimation);
         mPerDisplayFocusEnabled = context.getResources().getBoolean(
-                com.android.internal.R.bool.config_perDisplayFocusEnabled);
+                com.android.internal.R.bool.config_perDisplayFocusEnabled)
+                || android.os.SystemProperties.getBoolean("debug.prismos.multi_resume", true);
         mAssistantOnTopOfDream = context.getResources().getBoolean(
                 com.android.internal.R.bool.config_assistantOnTopOfDream);
         mSkipActivityRelaunchWhenDocking = context.getResources()
@@ -5232,6 +5233,14 @@ public class WindowManagerService extends IWindowManager.Stub
     public void systemReady() {
         mSystemReady = true;
         mPolicy.systemReady();
+        final com.android.server.prism.PrismTrackingService prismTracking =
+                com.android.server.prism.PrismTrackingService.getInstance();
+        if (prismTracking != null) {
+            prismTracking.setTouchTriggerListener(
+                    action -> mH.post(() -> getPrismInputManager().onGazeTouchAction(action)));
+            mInputManager.setPrismGazeFilter(prismTracking.createGazeTouchFilter(mH.getLooper()));
+            Slog.i(TAG, "PrismOS: Gaze+Tap InputFilter installed via PrismTrackingService");
+        }
         mRoot.forAllDisplayPolicies(DisplayPolicy::systemReady);
         mTaskSnapshotController.systemReady();
         mHasWideColorGamutSupport = queryWideColorGamutSupport();

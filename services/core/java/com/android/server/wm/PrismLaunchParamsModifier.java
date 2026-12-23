@@ -46,8 +46,7 @@ final class PrismLaunchParamsModifier
             LaunchParamsController.LaunchParams currentParams,
             LaunchParamsController.LaunchParams outParams) {
 
-        // Only modify windowing mode calculation.
-        if (phase != PHASE_WINDOWING_MODE) {
+        if (phase != PHASE_WINDOWING_MODE && phase != PHASE_BOUNDS) {
             return RESULT_CONTINUE;
         }
 
@@ -59,19 +58,19 @@ final class PrismLaunchParamsModifier
             return RESULT_CONTINUE;
         }
 
-        // PrismOS tablet format: spatial tasks launch with a landscape tablet buffer so
-        // applications render their tablet layout inside the world-space window.
-        if (phase == PHASE_BOUNDS && PrismWindowPolicy.spatialWindowingActive()
-                && (outParams.mBounds == null || outParams.mBounds.isEmpty())) {
-            outParams.mBounds.set(0, 0, 1800, 1125);
-            return RESULT_CONTINUE;
+        // PrismOS tablet format (16:10): spatial tasks launch with a crisp landscape tablet
+        // aspect ratio instead of narrow portrait phone dimensions.
+        if (phase == PHASE_BOUNDS) {
+            outParams.mBounds.set(0, 0, 1600, 1000);
+            return RESULT_DONE;
         }
-        // Apply freeform only when no windowing mode was requested.
-        if (outParams.mWindowingMode == WINDOWING_MODE_UNDEFINED) {
+        // PrismOS Step 3B Desktop Mode: force freeform for ALL spatial tasks (including Home /
+        // Launcher and Settings) so they coexist as independent windowed tasks on Display 0.
+        final boolean forceDesktop = android.os.SystemProperties.getBoolean(
+                "debug.prismos.desktop_mode", true);
+        if (outParams.mWindowingMode == WINDOWING_MODE_UNDEFINED
+                || (forceDesktop && outParams.mWindowingMode != WINDOWING_MODE_FREEFORM)) {
             outParams.mWindowingMode = WINDOWING_MODE_FREEFORM;
-            // The controller iterates from the last registered modifier back toward the
-            // platform one; this modifier is registered last, so stopping the chain here is
-            // the only way the freeform decision survives TaskLaunchParamsModifier.
             return RESULT_DONE;
         }
 

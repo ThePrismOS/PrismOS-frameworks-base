@@ -1202,6 +1202,7 @@ public class DisplayRotation {
         // per-app portrait requests (games etc. keep working — only the display rotation
         // changes, not the resolution).
         if (PrismWindowPolicy.spatialWindowingActive()
+                && android.os.SystemProperties.getBoolean("debug.prismos.force_landscape", true)
                 && (orientation == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                         || orientation == ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
                         || orientation == ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED

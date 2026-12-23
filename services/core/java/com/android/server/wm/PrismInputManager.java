@@ -22,6 +22,7 @@ import android.graphics.Rect;
 import android.os.SystemClock;
 import android.util.Slog;
 import android.view.InputEvent;
+import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.SurfaceControl;
 
@@ -55,64 +56,122 @@ final class PrismInputManager {
     }
 
     /**
-     * Spatial tap: act on whatever the gaze ray currently points at.
+     * Spatial tap (button trigger): delegates directly to the unified Gaze+Tap path
+     * (setFocusedTask + explicit displayId) so hardware buttons and touch behave identically.
      */
     void onGazeTap() {
+        onGazeTouchAction(MotionEvent.ACTION_DOWN);
+        onGazeTouchAction(MotionEvent.ACTION_UP);
+    }
+
+    private long mGazeDownTime = 0;
+
+    /**
+     * Gaze + Tap continuous trigger (ACTION_DOWN / ACTION_MOVE / ACTION_UP) routed from
+     * PrismTrackingService touchscreen capture. Projects the live gaze ray UV into the
+     * hovered window's 2D frame so holding/moving head scrolls or drags naturally.
+     */
+    void onGazeTouchAction(int action) {
         if (!PrismWindowPolicy.spatialWindowingActive()) {
             return;
         }
         final float[] uv = new float[2];
         final String hitTag = SurfaceControl.getPrismGazeHit(uv);
         if (hitTag == null) {
-            Slog.d(TAG, "gaze tap: no window under gaze");
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                mGazeDownTime = 0;
+            }
             return;
         }
-
-        final WindowState[] hit = new WindowState[1];
-        mService.mRoot.forAllWindows(win -> {
-            if (hit[0] != null) {
+        final Rect frame = new Rect();
+        int prevFocusedDisplayId = -1;
+        int targetDisplayId = 0;
+        int targetTaskId = -1;
+        int targetUid = android.os.Process.INVALID_UID;
+        synchronized (mService.mGlobalLock) {
+            final DisplayContent topFocusedDc = mService.mRoot.getTopFocusedDisplayContent();
+            if (topFocusedDc != null) {
+                prevFocusedDisplayId = topFocusedDc.mDisplayId;
+            }
+            WindowState resolvedWin = null;
+            // Preferred path (Step 3A): exact taskId lookup via SpatialWindowManager (no prefix match).
+            if (hitTag.startsWith("task:")) {
+                final int sep = hitTag.indexOf('|');
+                final String idStr = (sep > 5) ? hitTag.substring(5, sep) : hitTag.substring(5);
+                try {
+                    final int hitTaskId = Integer.parseInt(idStr);
+                    resolvedWin = SpatialWindowManager.getInstance()
+                            .resolveTopWindowForTask(mService, hitTaskId);
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            if (resolvedWin == null) {
+                final WindowState[] hit = new WindowState[1];
+                mService.mRoot.forAllWindows(win -> {
+                    if (hit[0] != null) return;
+                    final String tag = String.valueOf(win.getWindowTag());
+                    if (!tag.isEmpty() && hitTag.startsWith(tag)) {
+                        hit[0] = win;
+                    }
+                }, true /* traverseTopToBottom */);
+                resolvedWin = hit[0];
+            }
+            final WindowState win = resolvedWin;
+            if (win == null || win.mActivityRecord == null) {
                 return;
             }
-            // The renderer reports the full layer tag; the stable prefix before the
-            // "#<sequence>" suffix identifies the window.
-            final String tag = String.valueOf(win.getWindowTag());
-            if (!tag.isEmpty() && hitTag.startsWith(tag)) {
-                hit[0] = win;
+            targetDisplayId = win.getDisplayId();
+            targetUid = win.getUid();
+            final Task task = win.mActivityRecord.getTask();
+            if (task != null) {
+                targetTaskId = task.mTaskId;
+                if (action == MotionEvent.ACTION_DOWN) {
+                    // Dynamically switch top-resumed & input focus to the clicked panel
+                    // (including Home/Launcher rootTask) without changing SpatialWindowManager slot.
+                    final Task rootTask = task.getRootTask();
+                    if (rootTask != null) {
+                        rootTask.moveToFront("prismos-gaze-focus");
+                    }
+                    mService.mAtmService.setFocusedTask(task.mTaskId, win.mActivityRecord);
+                }
             }
-        }, true /* traverseTopToBottom */);
-        final WindowState win = hit[0];
-        if (win == null || win.mActivityRecord == null) {
-            Slog.d(TAG, "gaze tap: hit '" + hitTag + "' resolved to no live window");
-            return;
+            frame.set(win.getFrame());
         }
-
-        // Spatial focus: bring the task forward without a 2D transition. The scene keeps
-        // drawing everything; only the flat input stack changes order.
-        final Task task = win.mActivityRecord.getTask();
-        if (task != null) {
-            task.moveToFront("prismos-gaze-tap");
-        }
-
-        // Input focus: inject the tap at the center of the window's flat frame so the
-        // stock InputDispatcher applies its own focus, occlusion and permission rules.
-        final Rect frame = win.getFrame();
         if (frame.isEmpty()) {
-            Slog.d(TAG, "gaze tap: empty flat frame for '" + win.getName() + "'");
             return;
         }
-        final float x = frame.exactCenterX();
-        final float y = frame.exactCenterY();
+        final float x = frame.left + Math.max(0.0f, Math.min(1.0f, uv[0])) * Math.max(1, frame.width() - 1);
+        final float y = frame.top + Math.max(0.0f, Math.min(1.0f, uv[1])) * Math.max(1, frame.height() - 1);
         final long now = SystemClock.uptimeMillis();
-        injectTap(MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0), "DOWN");
-        injectTap(MotionEvent.obtain(now, now + 5, MotionEvent.ACTION_UP, x, y, 0), "UP");
-        Slog.d(TAG, "gaze tap: '" + win.getName() + "' uv=(" + uv[0] + "," + uv[1]
-                + ") at 2D " + x + "," + y);
+        if (action == MotionEvent.ACTION_DOWN || mGazeDownTime == 0) {
+            mGazeDownTime = now;
+        }
+        final MotionEvent ev = MotionEvent.obtain(mGazeDownTime, now, action, x, y, 0);
+        ev.setDisplayId(targetDisplayId);
+        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_UP) {
+            Slog.i(TAG, "Gaze+Tap: action=" + action
+                    + " prevFocusedDisplayId=" + prevFocusedDisplayId
+                    + " targetDisplayId=" + targetDisplayId
+                    + " taskId=" + targetTaskId
+                    + " hit='" + hitTag + "'"
+                    + " targetUid=" + targetUid
+                    + " px=(" + x + "," + y + ")"
+                    + " eventDisplayId=" + ev.getDisplayId());
+        }
+        injectTap(ev, "ACTION_" + action, targetUid);
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            mGazeDownTime = 0;
+        }
     }
 
-    private void injectTap(MotionEvent event, String what) {
+    private void injectTap(MotionEvent event, String what, int targetUid) {
         try {
-            final boolean ok = mService.mInputManager.injectInputEvent(event,
-                    INJECT_INPUT_EVENT_MODE_ASYNC);
+            event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            final boolean ok = (targetUid != android.os.Process.INVALID_UID)
+                    ? mService.mInputManager.injectInputEventToTarget(
+                            event, INJECT_INPUT_EVENT_MODE_ASYNC, targetUid)
+                    : mService.mInputManager.injectInputEvent(
+                            event, INJECT_INPUT_EVENT_MODE_ASYNC);
             if (!ok) {
                 Slog.w(TAG, "gaze tap: injection " + what + " rejected");
             }

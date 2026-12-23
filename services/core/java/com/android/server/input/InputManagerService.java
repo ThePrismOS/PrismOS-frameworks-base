@@ -275,6 +275,8 @@ public class InputManagerService extends IInputManager.Stub
     @GuardedBy("mInputFilterLock")
     IInputFilter mInputFilter;
     @GuardedBy("mInputFilterLock")
+    IInputFilter mPrismGazeFilter;
+    @GuardedBy("mInputFilterLock")
     InputFilterHost mInputFilterHost;
 
     // The associations of input devices to displays by port. Maps from input device port (String)
@@ -817,8 +819,21 @@ public class InputManagerService extends IInputManager.Stub
      *
      * @param filter The input filter, or null to remove the current filter.
      */
+    /** PrismOS: install persistent Gaze+Tap InputFilter that survives setInputFilter(null). */
+    public void setPrismGazeFilter(IInputFilter filter) {
+        synchronized (mInputFilterLock) {
+            mPrismGazeFilter = filter;
+            if (mInputFilter == null && filter != null) {
+                setInputFilter(filter);
+            }
+        }
+    }
+
     public void setInputFilter(IInputFilter filter) {
         synchronized (mInputFilterLock) {
+            if (filter == null && mPrismGazeFilter != null) {
+                filter = mPrismGazeFilter;
+            }
             final IInputFilter oldFilter = mInputFilter;
             if (oldFilter == filter) {
                 return; // nothing to do

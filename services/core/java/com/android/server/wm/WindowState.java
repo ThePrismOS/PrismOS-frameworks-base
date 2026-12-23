@@ -5598,7 +5598,7 @@ class WindowState extends WindowContainer<WindowState> implements WindowManagerP
         // truth for the tagging rules is PrismWindowPolicy — container layers, starting
         // windows, sub-windows and system bars stay flat; attached dialogs composite over
         // their own activity in the world-space scene. Metadata 10000 = "is a spatial
-        // window"; 10001 = stable placement identity — a hash of the activity component
+        // window"; 10001 = stable placement identity — Android taskId (PrismWindowPolicy)
         // name, which survives surface recreation (layer names change with a
         // "#<sequence>" suffix), app switches and system_server restarts, keeping each
         // Spatial Window bound to its Android Task across the whole session. Explicitly
@@ -5606,10 +5606,17 @@ class WindowState extends WindowContainer<WindowState> implements WindowManagerP
         final SurfaceControl prismBufferSurface = mWinAnimator.getSurfaceControl();
         if (prismBufferSurface != null && prismBufferSurface.isValid()) {
             final boolean prismSpatial = PrismWindowPolicy.isSpatialWindow(this);
-            getSyncTransaction().setMetadata(prismBufferSurface, 10000, prismSpatial ? 1 : 0);
-            getSyncTransaction().setMetadata(prismBufferSurface, 10001,
+            final SpatialWindowManager.SpatialWindowRecord prismRecord = prismSpatial
+                    ? SpatialWindowManager.getInstance().ensureRecord(this) : null;
+            getSyncTransaction().setMetadata(prismBufferSurface,
+                    SpatialWindowManager.METADATA_SPATIAL_FLAG, prismSpatial ? 1 : 0);
+            getSyncTransaction().setMetadata(prismBufferSurface,
+                    SpatialWindowManager.METADATA_SPATIAL_TASK_ID,
                     prismSpatial && mActivityRecord != null
                             ? PrismWindowPolicy.stablePlacementId(mActivityRecord) : 0);
+            getSyncTransaction().setMetadata(prismBufferSurface,
+                    SpatialWindowManager.METADATA_SPATIAL_SLOT_INDEX,
+                    prismRecord != null ? prismRecord.slotIndex : -1);
         }
         mIsDimming = false;
         applyDims();

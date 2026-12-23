@@ -7992,7 +7992,7 @@ final class ActivityRecord extends WindowToken implements WindowManagerService.A
         // window — portrait requests are overridden system-wide at the single choke point
         // all orientation paths funnel through. Landscape requests pass unchanged.
         final int requested = super.getOverrideOrientation();
-        if (PrismWindowPolicy.spatialWindowingActive()) {
+        if (PrismWindowPolicy.spatialWindowingActive() && android.os.SystemProperties.getBoolean("debug.prismos.force_landscape", false)) {
             switch (requested) {
                 case SCREEN_ORIENTATION_PORTRAIT:
                 case SCREEN_ORIENTATION_REVERSE_PORTRAIT:

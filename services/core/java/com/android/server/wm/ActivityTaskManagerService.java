@@ -940,13 +940,16 @@ public class ActivityTaskManagerService extends IActivityTaskManager.Stub {
                     || supportsSplitScreenMultiWindow
                     || supportsPictureInPicture
                     || supportsMultiDisplay;
-            if ((supportsMultiWindow || forceResizable) && multiWindowFormEnabled) {
+            final boolean prismMultiResume =
+                    android.os.SystemProperties.getBoolean("debug.prismos.multi_resume", true);
+            if (((supportsMultiWindow || forceResizable) && multiWindowFormEnabled)
+                    || prismMultiResume) {
                 mSupportsMultiWindow = true;
-                mSupportsFreeformWindowManagement = freeformWindowManagement;
+                mSupportsFreeformWindowManagement = freeformWindowManagement || prismMultiResume;
                 mSupportsSplitScreenMultiWindow = supportsSplitScreenMultiWindow;
                 mSupportsPictureInPicture = supportsPictureInPicture;
                 mSupportsExpandedPictureInPicture = supportsExpandedPictureInPicture;
-                mSupportsMultiDisplay = supportsMultiDisplay;
+                mSupportsMultiDisplay = supportsMultiDisplay || prismMultiResume;
             } else {
                 mSupportsMultiWindow = false;
                 mSupportsFreeformWindowManagement = false;

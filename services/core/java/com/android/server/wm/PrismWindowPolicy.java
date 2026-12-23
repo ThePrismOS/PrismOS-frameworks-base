@@ -64,7 +64,9 @@ public final class PrismWindowPolicy {
         // PrismOS: home and recents are 2D system chrome, not world windows — tagging them
         // hands the launcher a spatial slot with a degenerate (camera-hugging) placement
         // whose plane intercepts every gaze ray as the nearest hit.
-        if (win.mActivityRecord.isActivityTypeHomeOrRecents()) {
+        // PrismOS: allow Home/Launcher in the 3D scene unless explicitly excluded.
+        if (win.mActivityRecord.isActivityTypeRecents()
+                && !SystemProperties.getBoolean("debug.prismos.spatial_recents", false)) {
             return false;
         }
         final LayoutParams attrs = win.mAttrs;
@@ -87,14 +89,19 @@ public final class PrismWindowPolicy {
     }
 
     /**
-     * PrismOS: stable placement identity of a spatial window — a hash of the activity
-     * component name. Unlike an identity hash code it survives surface recreation, app
-     * switches and system_server restarts, which keeps each Spatial Window bound to its
-     * Android Task and lets the renderer restore its world placement for the whole
-     * session. Distinct for two windows of one app (split screen uses two activities).
+     * PrismOS: stable placement identity of a spatial window — bound to Android taskId so
+     * two windows of the same Activity (e.g. multiple SubSettings) get distinct slots and
+     * never collapse into one spatialStateKey. Falls back to component hash only if no task.
      */
     static int stablePlacementId(ActivityRecord activity) {
-        if (activity == null || activity.info == null || activity.info.getComponentName() == null) {
+        if (activity == null) {
+            return 0;
+        }
+        final Task task = activity.getTask();
+        if (task != null && task.mTaskId > 0) {
+            return task.mTaskId;
+        }
+        if (activity.info == null || activity.info.getComponentName() == null) {
             return 0;
         }
         return activity.info.getComponentName().flattenToString().hashCode();
