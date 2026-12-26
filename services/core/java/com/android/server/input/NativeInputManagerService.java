@@ -84,6 +84,9 @@ public interface NativeInputManagerService {
     int injectInputEvent(InputEvent event, boolean injectIntoUid, int uid, int syncMode,
             int timeoutMillis, int policyFlags);
 
+    int injectMotionEventToWindow(android.view.MotionEvent event, IBinder windowToken,
+            int syncMode, int timeoutMillis, int policyFlags);
+
     VerifiedInputEvent verifyInputEvent(InputEvent event);
 
     void toggleCapsLock(int deviceId);
@@ -256,6 +259,10 @@ public interface NativeInputManagerService {
         public native int injectInputEvent(InputEvent event, boolean injectIntoUid, int uid,
                 int syncMode,
                 int timeoutMillis, int policyFlags);
+
+        @Override
+        public native int injectMotionEventToWindow(android.view.MotionEvent event,
+                IBinder windowToken, int syncMode, int timeoutMillis, int policyFlags);
 
         @Override
         public native VerifiedInputEvent verifyInputEvent(InputEvent event);

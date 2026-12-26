@@ -19,6 +19,7 @@ package com.android.server.wm;
 import static android.hardware.input.InputManager.INJECT_INPUT_EVENT_MODE_ASYNC;
 
 import android.graphics.Rect;
+import android.os.IBinder;
 import android.os.SystemClock;
 import android.util.Slog;
 import android.view.InputEvent;
@@ -88,6 +89,7 @@ final class PrismInputManager {
         int targetDisplayId = 0;
         int targetTaskId = -1;
         int targetUid = android.os.Process.INVALID_UID;
+        IBinder targetWindowToken = null;
         synchronized (mService.mGlobalLock) {
             final DisplayContent topFocusedDc = mService.mRoot.getTopFocusedDisplayContent();
             if (topFocusedDc != null) {
@@ -122,6 +124,7 @@ final class PrismInputManager {
             }
             targetDisplayId = win.getDisplayId();
             targetUid = win.getUid();
+            targetWindowToken = win.mInputChannelToken;
             final Task task = win.mActivityRecord.getTask();
             if (task != null) {
                 targetTaskId = task.mTaskId;
@@ -158,18 +161,21 @@ final class PrismInputManager {
                     + " px=(" + x + "," + y + ")"
                     + " eventDisplayId=" + ev.getDisplayId());
         }
-        injectTap(ev, "ACTION_" + action, targetUid);
+        injectTap(ev, "ACTION_" + action, targetWindowToken);
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             mGazeDownTime = 0;
         }
     }
 
-    private void injectTap(MotionEvent event, String what, int targetUid) {
+    private void injectTap(MotionEvent event, String what, IBinder targetWindowToken) {
         try {
             event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
-            final boolean ok = (targetUid != android.os.Process.INVALID_UID)
-                    ? mService.mInputManager.injectInputEventToTarget(
-                            event, INJECT_INPUT_EVENT_MODE_ASYNC, targetUid)
+            // PrismOS: native direct 3D raycast dispatch straight to the window's InputChannel
+            // token — bypasses 2D Z-order hit-testing, ImageWallpaper/Caption UID restrictions,
+            // and BLOCK_UNTRUSTED occlusion checks.
+            final boolean ok = (targetWindowToken != null)
+                    ? mService.mInputManager.injectMotionEventToWindow(
+                            event, targetWindowToken, INJECT_INPUT_EVENT_MODE_ASYNC)
                     : mService.mInputManager.injectInputEvent(
                             event, INJECT_INPUT_EVENT_MODE_ASYNC);
             if (!ok) {

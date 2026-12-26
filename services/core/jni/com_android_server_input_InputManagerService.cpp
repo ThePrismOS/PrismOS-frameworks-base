@@ -1758,6 +1758,27 @@ static jint nativeInjectInputEvent(JNIEnv* env, jobject nativeImplObj, jobject i
     }
 }
 
+static jint nativeInjectMotionEventToWindow(JNIEnv* env, jobject nativeImplObj,
+                                              jobject inputEventObj, jobject windowTokenObj,
+                                              jint syncMode, jint timeoutMillis, jint policyFlags) {
+    NativeInputManager* im = getNativeInputManager(env, nativeImplObj);
+    sp<IBinder> windowToken = ibinderForJavaObject(env, windowTokenObj);
+    if (windowToken == nullptr) {
+        return static_cast<jint>(InputEventInjectionResult::FAILED);
+    }
+    const MotionEvent* motionEvent = android_view_MotionEvent_getNativePtr(env, inputEventObj);
+    if (!motionEvent) {
+        jniThrowRuntimeException(env, "Could not read contents of MotionEvent object.");
+        return static_cast<jint>(InputEventInjectionResult::FAILED);
+    }
+    InputEventInjectionSync mode = static_cast<InputEventInjectionSync>(syncMode);
+    const InputEventInjectionResult result =
+            im->getInputManager()->getDispatcher().injectMotionEventToWindow(
+                    motionEvent, windowToken, mode, std::chrono::milliseconds(timeoutMillis),
+                    uint32_t(policyFlags));
+    return static_cast<jint>(result);
+}
+
 static jobject nativeVerifyInputEvent(JNIEnv* env, jobject nativeImplObj, jobject inputEventObj) {
     NativeInputManager* im = getNativeInputManager(env, nativeImplObj);
 
@@ -2359,6 +2380,8 @@ static const JNINativeMethod gInputManagerMethods[] = {
          (void*)nativeSetMaximumObscuringOpacityForTouch},
         {"setBlockUntrustedTouchesMode", "(I)V", (void*)nativeSetBlockUntrustedTouchesMode},
         {"injectInputEvent", "(Landroid/view/InputEvent;ZIIII)I", (void*)nativeInjectInputEvent},
+        {"injectMotionEventToWindow", "(Landroid/view/MotionEvent;Landroid/os/IBinder;III)I",
+         (void*)nativeInjectMotionEventToWindow},
         {"verifyInputEvent", "(Landroid/view/InputEvent;)Landroid/view/VerifiedInputEvent;",
          (void*)nativeVerifyInputEvent},
         {"toggleCapsLock", "(I)V", (void*)nativeToggleCapsLock},

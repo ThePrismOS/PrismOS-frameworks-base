@@ -72,9 +72,8 @@
         <!-- Used to enable easter egg -->
         <activity
             android:name=".ComponentActivationActivity"
-            android:excludeFromRecents="true"
             android:exported="true"
-            android:theme="@android:style/Theme.NoDisplay">
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 

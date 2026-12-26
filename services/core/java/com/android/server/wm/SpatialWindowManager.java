@@ -142,9 +142,24 @@ public final class SpatialWindowManager {
                     if (task.getWindowingMode() == WindowConfiguration.WINDOWING_MODE_FULLSCREEN) {
                         task.setWindowingMode(WindowConfiguration.WINDOWING_MODE_FREEFORM);
                     }
-                    Slog.i(TAG, "promoted taskId=" + taskId + " to WINDOWING_MODE_FREEFORM");
+                    final android.graphics.Rect curBounds = task.getBounds();
+                    if (curBounds == null || curBounds.width() >= 2000 || curBounds.height() >= 1060) {
+                        task.setBounds(new android.graphics.Rect(0, 42, 1600, 1042));
+                    }
+                    Slog.i(TAG, "promoted taskId=" + taskId + " to WINDOWING_MODE_FREEFORM (1600x1000)");
                 } catch (Throwable t) {
                     Slog.w(TAG, "failed to promote taskId=" + taskId + " to freeform", t);
+                }
+            } else if (SystemProperties.getBoolean("debug.prismos.desktop_mode", true)
+                    && task.getWindowingMode() == WindowConfiguration.WINDOWING_MODE_FREEFORM) {
+                final android.graphics.Rect curBounds = task.getBounds();
+                if (curBounds != null && curBounds.height() > curBounds.width()
+                        && curBounds.height() >= 1100) {
+                    try {
+                        task.setBounds(new android.graphics.Rect(0, 42, 1600, 1042));
+                        Slog.i(TAG, "normalized portrait freeform taskId=" + taskId + " -> 1600x1000");
+                    } catch (Throwable ignored) {
+                    }
                 }
             }
             return rec;

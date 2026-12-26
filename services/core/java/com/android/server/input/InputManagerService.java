@@ -892,6 +892,25 @@ public class InputManagerService extends IInputManager.Stub
         return injectInputEventToTarget(event, mode, Process.INVALID_UID);
     }
 
+    /**
+     * PrismOS: direct 3D raycast dispatch straight to a window's InputChannel token,
+     * bypassing 2D Z-order hit-testing and occlusion checks.
+     */
+    public boolean injectMotionEventToWindow(android.view.MotionEvent event, IBinder windowToken, int mode) {
+        if (event == null || windowToken == null) {
+            return false;
+        }
+        final long ident = Binder.clearCallingIdentity();
+        try {
+            final int result = mNative.injectMotionEventToWindow(
+                    event, windowToken, mode, INJECTION_TIMEOUT_MILLIS,
+                    WindowManagerPolicy.FLAG_DISABLE_KEY_REPEAT);
+            return result == InputEventInjectionResult.SUCCEEDED;
+        } finally {
+            Binder.restoreCallingIdentity(ident);
+        }
+    }
+
     @Override // Binder call
     public boolean injectInputEventToTarget(InputEvent event, int mode, int targetUid) {
         if (!checkCallingPermission(android.Manifest.permission.INJECT_EVENTS,

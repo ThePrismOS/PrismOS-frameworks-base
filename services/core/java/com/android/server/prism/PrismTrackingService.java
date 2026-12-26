@@ -31,11 +31,19 @@ import android.view.InputDevice;
 import android.view.InputEvent;
 import android.view.InputFilter;
 import android.view.MotionEvent;
+import android.net.LocalSocket;
+import android.net.LocalSocketAddress;
 import android.os.SystemClock;
 import android.os.SystemProperties;
 import android.util.Slog;
 
 import com.android.server.SystemService;
+
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 
 /**
  * PrismOS unified tracking service for IMU (3DoF) and camera-based (6DoF VIO / hands) tracking.
@@ -149,6 +157,7 @@ public class PrismTrackingService extends SystemService {
         if (mMode == MODE_CAMERA_VIO || mMode == MODE_FUSED) {
             camOk = mCameraProvider.start(mWorkerHandler);
         }
+        startTrackerUdpBridge();
         mStarted = true;
         Slog.i(TAG, "Tracking started: mode=" + mMode + " imuOk=" + imuOk + " camOk=" + camOk);
     }
@@ -237,6 +246,143 @@ public class PrismTrackingService extends SystemService {
                 super.onInputEvent(event, policyFlags);
             }
         };
+    }
+
+    private volatile DatagramSocket mBridgeSocket;
+    private Thread mBridgeThread;
+
+    /**
+     * Unified Spatial Tracker IPC Hub (UDP 127.0.0.1:54241):
+     *  1) Relays 48-byte packets from PrismTrackingForegroundService to SurfaceFlinger
+     *     (@prism_tracker) from system_server context (clean SELinux, zero untrusted_app denials).
+     *  2) Pulses @prism_tracker_wake whenever hand is active or 6-DoF moves > 0.5mm so
+     *     SurfaceFlinger repaints at 60Hz even when headset is stationary on a stand.
+     *  3) Drives 3D Pinch ACTION_DOWN / ACTION_MOVE / ACTION_UP with automatic release on hand loss.
+     */
+    private void startTrackerUdpBridge() {
+        if (mBridgeThread != null) {
+            return;
+        }
+        mBridgeThread = new Thread(() -> {
+            final byte[] raw = new byte[48];
+            final byte[] wakeByte = new byte[]{1};
+            final ByteBuffer bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
+            LocalSocket sfSock = null;
+            LocalSocket wakeSock = null;
+            long lastSfRetryMs = 0L;
+            boolean pinchDownActive = false;
+            boolean prevHandVisible = false;
+            long lastMoveDispatchMs = 0L;
+            float lastWakeX = 0f, lastWakeY = 0f, lastWakeZ = 0f;
+
+            try (DatagramSocket sock = new DatagramSocket(54241,
+                    InetAddress.getByName("127.0.0.1"))) {
+                sock.setSoTimeout(350);
+                mBridgeSocket = sock;
+                Slog.i(TAG, "PrismTrackingService unified XR IPC hub listening on 127.0.0.1:54241");
+                final DatagramPacket pkt = new DatagramPacket(raw, raw.length);
+                while (!Thread.currentThread().isInterrupted()) {
+                    try {
+                        sock.receive(pkt);
+                    } catch (java.net.SocketTimeoutException ste) {
+                        if (pinchDownActive) {
+                            pinchDownActive = false;
+                            Slog.i(TAG, "Hand timeout (350ms) -> auto PINCH UP");
+                            dispatchTouchTrigger(MotionEvent.ACTION_UP);
+                        }
+                        if (prevHandVisible && wakeSock != null) {
+                            prevHandVisible = false;
+                            try { wakeSock.getOutputStream().write(wakeByte, 0, 1); } catch (Throwable ignored) {}
+                        }
+                        continue;
+                    }
+                    if (pkt.getLength() != 48) continue;
+                    bb.rewind();
+                    final int magic = bb.getInt();
+                    if (magic != 0x5052534D) continue;
+                    final float px = bb.getFloat();
+                    final float py = bb.getFloat();
+                    final float pz = bb.getFloat();
+                    bb.position(40);
+                    final int handDetected = bb.get() & 0xFF;
+                    final int pinched = bb.get() & 0xFF;
+                    final int pinchEvent = bb.get() & 0xFF;
+
+                    final long nowMs = SystemClock.uptimeMillis();
+                    if ((sfSock == null || wakeSock == null) && (nowMs - lastSfRetryMs > 1000L)) {
+                        lastSfRetryMs = nowMs;
+                        if (sfSock == null) {
+                            try {
+                                LocalSocket s = new LocalSocket(LocalSocket.SOCKET_DGRAM);
+                                s.connect(new LocalSocketAddress("prism_tracker",
+                                        LocalSocketAddress.Namespace.ABSTRACT));
+                                sfSock = s;
+                            } catch (Throwable ignored) {
+                                sfSock = null;
+                            }
+                        }
+                        if (wakeSock == null) {
+                            try {
+                                LocalSocket w = new LocalSocket(LocalSocket.SOCKET_DGRAM);
+                                w.connect(new LocalSocketAddress("prism_tracker_wake",
+                                        LocalSocketAddress.Namespace.ABSTRACT));
+                                wakeSock = w;
+                            } catch (Throwable ignored) {
+                                wakeSock = null;
+                            }
+                        }
+                    }
+
+                    if (sfSock != null) {
+                        try {
+                            sfSock.getOutputStream().write(raw, 0, 48);
+                        } catch (Throwable t) {
+                            try { sfSock.close(); } catch (Throwable ignored) {}
+                            sfSock = null;
+                        }
+                    }
+
+                    final float dPos = Math.abs(px - lastWakeX) + Math.abs(py - lastWakeY) + Math.abs(pz - lastWakeZ);
+                    if (handDetected == 1 || prevHandVisible || dPos > 0.0005f) {
+                        lastWakeX = px;
+                        lastWakeY = py;
+                        lastWakeZ = pz;
+                        prevHandVisible = (handDetected == 1);
+                        if (wakeSock != null) {
+                            try {
+                                wakeSock.getOutputStream().write(wakeByte, 0, 1);
+                            } catch (Throwable t) {
+                                try { wakeSock.close(); } catch (Throwable ignored) {}
+                                wakeSock = null;
+                            }
+                        }
+                    }
+
+                    if (pinchEvent == 1) {
+                        pinchDownActive = true;
+                        lastMoveDispatchMs = nowMs;
+                        Slog.i(TAG, "Hand PINCH DOWN -> 3D trigger");
+                        dispatchTouchTrigger(MotionEvent.ACTION_DOWN);
+                    } else if (pinchEvent == 2 || (handDetected == 0 && pinchDownActive)) {
+                        pinchDownActive = false;
+                        Slog.i(TAG, "Hand PINCH UP -> 3D trigger");
+                        dispatchTouchTrigger(MotionEvent.ACTION_UP);
+                    } else if (handDetected == 1 && pinched == 1 && pinchDownActive
+                            && (nowMs - lastMoveDispatchMs >= 16L)) {
+                        lastMoveDispatchMs = nowMs;
+                        dispatchTouchTrigger(MotionEvent.ACTION_MOVE);
+                    }
+                }
+            } catch (Throwable t) {
+                Slog.w(TAG, "UDP pinch bridge stopped: " + t.getMessage());
+            } finally {
+                if (sfSock != null) { try { sfSock.close(); } catch (Throwable ignored) {} }
+                if (wakeSock != null) { try { wakeSock.close(); } catch (Throwable ignored) {} }
+                mBridgeSocket = null;
+            }
+        }, "PrismTrackingUdpBridge");
+        mBridgeThread.setDaemon(true);
+        mBridgeThread.start();
     }
 
     private void onPoseSample(HeadPose pose) {
